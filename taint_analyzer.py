@@ -113,11 +113,26 @@ class TaintAnalyzer(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         # Detect function calls with tainted arguments
+        SAFE_FUNCTIONS = {
+            "print",
+            "len",
+            "str",
+            "repr",
+            "type",
+            "range",
+            "enumerate",
+        }
+
         tainted_arg = any(self._expr_is_tainted(arg) for arg in node.args)
 
         if tainted_arg:
             func_name = self._get_func_name(node.func)
             if func_name:
+
+                if func_name in SAFE_FUNCTIONS:
+                    self.generic_visit(node)
+                    return
+
                 self.tainted_functions.add(func_name)
 
                 # If the function is defined locally, annotate the definition
