@@ -26,7 +26,7 @@ def run_tests(test_dir="tests"):
 
         # Run your analyzer as a subprocess
         result = subprocess.run(
-            [sys.executable, "detect_tainted_input.py", full_path],
+            [sys.executable, "taint_analyzer.py", full_path],
             capture_output=True,
             text=True
         )
