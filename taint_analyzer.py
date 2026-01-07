@@ -86,10 +86,6 @@ class TaintAnalyzer(ast.NodeVisitor):
             for target in node.targets:
                 for name in self._extract_assigned_names(target):
                     self.tainted_vars.add(name)
-                    self._add_annotation(
-                        node.lineno,
-                        f"TAINTED: '{name}' assigned from user input"
-                    )
             return
 
         # Case 2: RHS expression uses tainted vars → LHS becomes tainted
