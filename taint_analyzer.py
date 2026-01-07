@@ -142,7 +142,7 @@ class TaintAnalyzer(ast.NodeVisitor):
                         f"TAINTED FLOW: tainted argument passed to '{func_name}()'"
                     )
 
-            else: # it can be an "Attribute"...
+            else:
                 self._add_annotation(
                     node.lineno,
                     "TAINTED FLOW: tainted argument passed to function call"
@@ -214,16 +214,18 @@ def analyze_file(filename: str) -> None:
     analyzer = TaintAnalyzer(filename, source_lines)
     analyzer.visit(tree)
 
-    annotations = analyzer.report()
-
-    # Print in format: filename:line_number:line_with_comment
-    for lineno, comment in annotations:
-        # Lines are 1-based in AST, 0-based in list
-        if 1 <= lineno <= len(source_lines):
-            original_line = source_lines[lineno - 1].rstrip("\n")
+    new_lines = []
+    for lineno, line in enumerate(source_lines, start=1):
+        if lineno in analyzer.annotations and not "# TAINTED" in line:
+            joined = " | ".join(analyzer.annotations[lineno])
+            annotated_line = f"{line.rstrip()}  # {joined}"
         else:
-            original_line = ""
-        print(f"{filename}:{lineno}:{original_line}  # {comment}")
+            annotated_line = line
+        new_lines.append(annotated_line)
+
+    # Write back to the same file
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write("\n".join(new_lines) + "\n")
 
 
 def main(argv: List[str]) -> None:

@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 
@@ -18,24 +19,26 @@ def run_tests(test_dir="tests"):
 
     print(f"Running taint analyzer on {len(test_files)} test files...\n")
 
+    os.makedirs("tests/outputs", exist_ok=True)
+
     for filename in sorted(test_files):
         full_path = os.path.join(test_dir, filename)
+        output_path = os.path.join(test_dir, "outputs", filename)
+        shutil.copyfile(full_path, output_path)
+
         print("=" * 80)
         print(f"TEST FILE: {filename}")
         print("=" * 80)
 
         # Run your analyzer as a subprocess
         result = subprocess.run(
-            [sys.executable, "taint_analyzer.py", full_path],
+            [sys.executable, "taint_analyzer.py", output_path],
             capture_output=True,
             text=True
         )
 
-        output = result.stdout.strip()
-        if output:
-            print(output)
-        else:
-            print("(no taint detected)")
+        with open(output_path, "r", encoding="utf-8") as f:
+            print(f.read())
 
         print("\n")
 
