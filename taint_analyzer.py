@@ -14,6 +14,8 @@ class TaintAnalyzer(ast.NodeVisitor):
 
         # Collected annotations: (lineno, comment)
         self.annotations: Dict[int, List[str]] = {}
+        # Also track function definitions so we can annotate them instead of call sites
+        self.function_defs: Dict[str, int] = {}
 
     # ---------- helpers ----------
 
@@ -116,20 +118,45 @@ class TaintAnalyzer(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         # Detect function calls with tainted arguments
         tainted_arg = any(self._expr_is_tainted(arg) for arg in node.args)
+
         if tainted_arg:
             func_name = self._get_func_name(node.func)
             if func_name:
                 self.tainted_functions.add(func_name)
-                self._add_annotation(
-                    node.lineno,
-                    f"TAINTED FLOW: tainted argument passed to '{func_name}()'"
-                )
-            else:
+
+                # If the function is defined locally, annotate the definition
+                if func_name in self.function_defs:
+                    def_line = self.function_defs[func_name]
+
+                    # Avoid duplicate annotations on the same function definition
+                    already = any(
+                        "receives tainted input" in c
+                        for c in self.annotations.get(def_line, [])
+                    )
+                    if not already:
+                        self._add_annotation(
+                            def_line,
+                            f"TAINTED: function '{func_name}' receives tainted input"
+                        )
+
+                else:
+                    # External function → annotate call site
+                    self._add_annotation(
+                        node.lineno,
+                        f"TAINTED FLOW: tainted argument passed to '{func_name}()'"
+                    )
+
+            else: # it can be an "Attribute"...
                 self._add_annotation(
                     node.lineno,
                     "TAINTED FLOW: tainted argument passed to function call"
                 )
 
+        self.generic_visit(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        # Record function definition line numbers
+        self.function_defs[node.name] = node.lineno
         self.generic_visit(node)
 
     def visit_Return(self, node: ast.Return) -> None:
