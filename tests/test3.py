@@ -7,4 +7,4 @@ info = {"username": name, "active": True}
 items = [1, 2, name]
 
 handle(info)
-handle(items)
+thing = handle(items)

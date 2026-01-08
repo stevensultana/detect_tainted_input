@@ -7,22 +7,26 @@ class TaintAnalyzer(ast.NodeVisitor):
     def __init__(self, filename: str, source_lines: List[str]) -> None:
         self.filename = filename
         self.source_lines = source_lines
+        self.current_function = None
 
         # Taint state
         self.tainted_vars: Set[str] = set()
         self.tainted_functions: Set[str] = set()
 
         # Collected annotations: (lineno, comment)
-        self.annotations: Dict[int, List[str]] = {}
+        self.annotations: Dict[int, Set[str]] = {}
         # Also track function definitions so we can annotate them instead of call sites
         self.function_defs: Dict[str, int] = {}
 
     # ---------- helpers ----------
 
+    def generic_visit(self, node):
+        for child in ast.iter_child_nodes(node):
+            child.parent = node
+        super().generic_visit(node)
+
     def _add_annotation(self, lineno: int, comment: str) -> None:
-        if lineno not in self.annotations:
-            self.annotations[lineno] = []
-        self.annotations[lineno].append(comment)
+        self.annotations.setdefault(lineno, set()).add(comment)
 
     def _expr_is_tainted(self, node: ast.AST) -> bool:
         """
@@ -113,7 +117,28 @@ class TaintAnalyzer(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        # Detect function calls with tainted arguments
+        func_name = self._get_func_name(node.func)
+
+        # If the function is known to return tainted data, annotate this line:
+        standalone_call = isinstance(getattr(node, "parent", None), ast.Expr)
+        if func_name in self.tainted_functions and not standalone_call:
+            self._add_annotation(
+                node.lineno,
+                f"TAINTED FLOW: call to '{func_name}()' returns tainted data"
+            )
+
+        # If the function call has tainted arguments, annotate the function definition to be tainted
+        # guard clauses
+        if not func_name:
+            # TODO what is this condition? AST doc does imply it exists
+            self._add_annotation(
+                node.lineno,
+                "TAINTED FLOW: tainted argument passed to function call"
+            )
+            self.generic_visit(node)
+            return
+
+
         SAFE_FUNCTIONS = {
             "print",
             "len",
@@ -123,57 +148,46 @@ class TaintAnalyzer(ast.NodeVisitor):
             "range",
             "enumerate",
         }
+        if func_name in SAFE_FUNCTIONS:
+            self.generic_visit(node)
+            return
 
+        # main logic
         tainted_arg = any(self._expr_is_tainted(arg) for arg in node.args)
 
         if tainted_arg:
-            func_name = self._get_func_name(node.func)
-            if func_name:
+            self.tainted_functions.add(func_name)
 
-                if func_name in SAFE_FUNCTIONS:
-                    self.generic_visit(node)
-                    return
-
-                self.tainted_functions.add(func_name)
-
-                # If the function is defined locally, annotate the definition
-                if func_name in self.function_defs:
-                    def_line = self.function_defs[func_name]
-
-                    # Avoid duplicate annotations on the same function definition
-                    already = any(
-                        "receives tainted input" in c
-                        for c in self.annotations.get(def_line, [])
-                    )
-                    if not already:
-                        self._add_annotation(
-                            def_line,
-                            f"TAINTED: function '{func_name}' receives tainted input"
-                        )
-
-                else:
-                    # External function → annotate call site
-                    self._add_annotation(
-                        node.lineno,
-                        f"TAINTED FLOW: tainted argument passed to '{func_name}()'"
-                    )
+            # If the function is defined locally, annotate the definition
+            if func_name in self.function_defs:
+                def_line = self.function_defs[func_name]
+                self._add_annotation(
+                    def_line,
+                    f"TAINTED: function '{func_name}' receives tainted input"
+                )
 
             else:
+                # External function → annotate call site
                 self._add_annotation(
                     node.lineno,
-                    "TAINTED FLOW: tainted argument passed to function call"
+                    f"TAINTED FLOW: tainted argument passed to '{func_name}()'"
                 )
 
         self.generic_visit(node)
 
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        # Record function definition line numbers
+    def visit_FunctionDef(self, node):
+        # Useful to record function definition line numbers
+        # And also to record if this function returns tainted data (using current_function)
+        prev = self.current_function
+        self.current_function = node.name
         self.function_defs[node.name] = node.lineno
         self.generic_visit(node)
+        self.current_function = prev
 
     def visit_Return(self, node: ast.Return) -> None:
         # Annotate returns of tainted data (but do not propagate to callers yet)
         if node.value is not None and self._expr_is_tainted(node.value):
+            self.tainted_functions.add(self.current_function)
             self._add_annotation(
                 node.lineno,
                 "TAINTED: function returns tainted data"
@@ -228,6 +242,7 @@ def analyze_file(filename: str) -> None:
     tree = ast.parse(source, filename=filename)
 
     analyzer = TaintAnalyzer(filename, source_lines)
+    analyzer.visit(tree)
     analyzer.visit(tree)
 
     new_lines = []
